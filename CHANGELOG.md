@@ -8,32 +8,20 @@ For the changelog of the `percase-client` crate, please refer to its own [CHANGE
 
 ### Breaking Changes
 
-* Use cache2 as the default storage engine, including for existing configurations
-  without `storage.engine`. Set `storage.engine = "foyer"` to retain Foyer.
-* Cache2 uses a separate disk format and does not migrate Foyer entries. Clean
-  shutdown enables warm recovery; unclean shutdown starts empty. Cache2 provides
-  best-effort cache consistency, including potentially stale reads after DELETE.
-* Cache2 rejects the Foyer-only `storage.disk_throttle` option and validates disk
-  and managed-memory budgets at startup.
+* Replace Foyer with `cache2` as the sole storage engine, removing `storage.disk_throttle` and Foyer-specific metrics.
+* `cache2` uses a separate disk format (`cache2.data`) and does not migrate existing Foyer files. Clean shutdown enables warm recovery; unclean shutdown starts empty. `cache2` provides best-effort cache consistency, including potentially stale reads after `DELETE`.
+* Validate `storage.disk_capacity` and `storage.memory_capacity` budgets at startup; configurations that cannot fit the required `cache2` regions and metadata are rejected.
 
 ### Improvements
 
-* Refresh client routes in the background with bounded multi-peer discovery,
-  retaining usable routes on control-plane failures and excluding dead nodes.
+* Refresh client routes in the background with bounded multi-peer discovery, retaining usable routes on control-plane failures and excluding dead nodes.
 * Encode opaque keys in `/v1/cache?key=...`; upgrade servers before clients.
-* Serialize gossip writes and publish coherent membership/ring snapshots. Ignore
-  stale observations, add bounded probes and a suspect grace period, and reject
-  foreign-cluster members. The new suspect wire value needs coordinated upgrades.
-* Bound local HTTP concurrency and admitted upload bytes, reject oversized bodies,
-  and time out stalled uploads before they consume unbounded resources.
-* Separate engine-specific storage tuning, fit automatic cache2 L1 budgets around
-  fixed allocations, and benchmark both engines plus cache2 warm recovery.
-
-* Add a shared storage interface, cache2 I/O metrics, and graceful storage close.
-* Return HTTP 429 for cache admission overload, 400 for invalid mutations, and
-  500 for explicit storage failures.
-* Upgrade workspace dependencies and pin Rust to nightly-2026-08-28. Keep
-  OpenTelemetry on 0.32 to match the tracing and logging adapters.
+* Serialize gossip writes and publish coherent membership/ring snapshots. Ignore stale observations, add bounded probes and a suspect grace period, and reject foreign-cluster members. The new `suspect` wire value needs coordinated upgrades.
+* Bound local HTTP concurrency and admitted upload bytes, reject oversized bodies, and time out stalled uploads before they consume unbounded resources.
+* Add `[storage.cache2]` tuning (`region_size`, `append_shards`, `l1_capacity`), automatic L1 budget sizing around fixed allocations, `cache2` I/O metrics, and graceful warm close on SIGINT and SIGTERM.
+* Return HTTP 429 for cache admission overload, 400 for invalid mutations, and 500 for explicit storage failures.
+* Upgrade workspace dependencies (`logforth` 0.33, OpenTelemetry 0.33, `exn` 0.4, `jiff` 1.1, `cache2` 0.6.2) and pin Rust to `nightly-2026-11-15`, while trimming unused and redundant workspace dependencies.
+* Switch the container runtime image to `debian:bookworm-slim` with `ca-certificates` and drop the `pubrepo.jiagouyun.com` image release target.
 
 ## v0.4.0 (2025-10-12)
 
