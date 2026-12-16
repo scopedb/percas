@@ -17,7 +17,8 @@ WORKDIR /build/
 COPY . .
 RUN ./xtask/scripts/docker-build.sh
 
-FROM public.ecr.aws/docker/library/debian:bullseye-slim
+FROM public.ecr.aws/docker/library/debian:bookworm-slim
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/
 
 COPY --from=build /build/target/dist/percas /bin/
