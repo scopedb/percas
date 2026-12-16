@@ -27,22 +27,16 @@ version.workspace = true
 [dependencies]
 anstyle = { workspace = true }
 clap = { workspace = true }
-ctrlc = { workspace = true }
 exn = { workspace = true }
 log = { workspace = true }
 mea = { workspace = true }
-mixtrics = { workspace = true }
-parse-display = { workspace = true }
 percas-core = { workspace = true }
-percas-metrics = { workspace = true }
 percas-server = { workspace = true }
 percas-version = { workspace = true }
 serde = { workspace = true }
+tokio = { workspace = true, features = ["macros", "signal"] }
 toml_edit = { workspace = true, features = ["serde"] }
 uuid = { workspace = true }
-
-[dev-dependencies]
-sealed_test = { workspace = true }
 
 [lints]
 workspace = true

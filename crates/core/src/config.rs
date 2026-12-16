@@ -23,7 +23,6 @@ use url::Url;
 
 use crate::available_memory;
 use crate::newtype::ByteSize;
-use crate::newtype::DiskThrottle;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -60,20 +59,14 @@ pub struct ServerConfig {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StorageConfig {
-    #[serde(default)]
-    pub engine: StorageEngineKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache2: Option<Cache2Options>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub foyer: Option<FoyerOptions>,
     #[serde(default = "default_data_dir")]
     pub data_dir: PathBuf,
     #[serde(default = "default_disk_capacity")]
     pub disk_capacity: ByteSize,
     #[serde(default = "default_memory_capacity")]
     pub memory_capacity: ByteSize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub disk_throttle: Option<DiskThrottle>,
 }
 
 /// HTTP resource budgets, independent of the cache-managed memory budget.
@@ -108,24 +101,6 @@ pub struct Cache2Options {
     pub append_shards: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub l1_capacity: Option<ByteSize>,
-}
-
-#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct FoyerOptions {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub disk_throttle: Option<DiskThrottle>,
-}
-
-/// Selects the persistent cache implementation.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum StorageEngineKind {
-    #[default]
-    Cache2,
-    Foyer,
 }
 
 fn default_listen_data_addr() -> SocketAddr {
@@ -261,13 +236,10 @@ impl Default for Config {
                 request_limits: RequestLimits::default(),
             },
             storage: StorageConfig {
-                engine: StorageEngineKind::default(),
                 cache2: None,
-                foyer: None,
                 data_dir: default_data_dir(),
                 disk_capacity: default_disk_capacity(),
                 memory_capacity: default_memory_capacity(),
-                disk_throttle: None,
             },
             telemetry: TelemetryConfig {
                 logs: LogsConfig {
@@ -394,71 +366,6 @@ pub const fn known_option_entries() -> &'static [OptionEntry] {
             ent_type: "string",
         },
         OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_IOPS_COUNTER_MODE",
-            ent_path: "storage.disk_throttle.iops_counter.mode",
-            ent_type: "string",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_IOPS_COUNTER_SIZE",
-            ent_path: "storage.disk_throttle.iops_counter.size",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_READ_IOPS",
-            ent_path: "storage.disk_throttle.read_iops",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_READ_THROUGHPUT",
-            ent_path: "storage.disk_throttle.read_throughput",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_WRITE_IOPS",
-            ent_path: "storage.disk_throttle.write_iops",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_DISK_THROTTLE_WRITE_THROUGHPUT",
-            ent_path: "storage.disk_throttle.write_throughput",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_ENGINE",
-            ent_path: "storage.engine",
-            ent_type: "string",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_IOPS_COUNTER_MODE",
-            ent_path: "storage.foyer.disk_throttle.iops_counter.mode",
-            ent_type: "string",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_IOPS_COUNTER_SIZE",
-            ent_path: "storage.foyer.disk_throttle.iops_counter.size",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_READ_IOPS",
-            ent_path: "storage.foyer.disk_throttle.read_iops",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_READ_THROUGHPUT",
-            ent_path: "storage.foyer.disk_throttle.read_throughput",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_WRITE_IOPS",
-            ent_path: "storage.foyer.disk_throttle.write_iops",
-            ent_type: "integer",
-        },
-        OptionEntry {
-            env_name: "PERCAS_CONFIG_STORAGE_FOYER_DISK_THROTTLE_WRITE_THROUGHPUT",
-            ent_path: "storage.foyer.disk_throttle.write_throughput",
-            ent_type: "integer",
-        },
-        OptionEntry {
             env_name: "PERCAS_CONFIG_STORAGE_MEMORY_CAPACITY",
             ent_path: "storage.memory_capacity",
             ent_type: "string",
@@ -521,8 +428,6 @@ mod codegen {
     use std::collections::BTreeMap;
     use std::collections::btree_map::Entry;
 
-    use googletest::assert_that;
-    use googletest::prelude::container_eq;
     use schemars::schema_for;
 
     use super::*;
@@ -535,14 +440,6 @@ mod codegen {
         env_name: String,
         ent_path: String,
         ent_type: String,
-    }
-
-    impl PartialEq<OwnedOptionEntry> for OptionEntry {
-        fn eq(&self, other: &OwnedOptionEntry) -> bool {
-            self.env_name == other.env_name
-                && self.ent_path == other.ent_path
-                && self.ent_type == other.ent_type
-        }
     }
 
     impl PartialEq<OptionEntry> for OwnedOptionEntry {
@@ -562,9 +459,11 @@ mod codegen {
         let o = schema.as_object().unwrap();
         dump_config_schema("", defs, o, &mut result);
 
-        let options = result.into_values().collect::<Vec<_>>();
-        let known_option_entries = known_option_entries().to_vec();
-        assert_that!(options, container_eq(known_option_entries));
+        let mut options = result.into_values().collect::<Vec<_>>();
+        options.sort_unstable_by(|a, b| a.env_name.cmp(&b.env_name));
+        let mut expected = known_option_entries().to_vec();
+        expected.sort_unstable_by_key(|entry| entry.env_name);
+        assert_eq!(options, expected);
     }
 
     fn fetch_ref_object<'a>(defs: &'a Object, r: &str) -> &'a Object {
@@ -648,12 +547,11 @@ mod tests {
 
     #[test]
     fn default_config() {
-        let config = Config::default();
+        let mut config = Config::default();
+        assert_eq!(config.storage.memory_capacity, default_memory_capacity());
+        config.storage.memory_capacity = bytesize::ByteSize::mib(512).into();
         insta::assert_toml_snapshot!(
             config,
-            {
-               ".storage.memory_capacity" => "[available memory size]",
-            },
             @r"
             [server]
             dir = '/var/lib/percas'
@@ -667,10 +565,9 @@ mod tests {
             body_timeout_ms = 10000
 
             [storage]
-            engine = 'cache2'
             data_dir = '/var/lib/percas/data'
             disk_capacity = '512.0 MiB'
-            memory_capacity = '[available memory size]'
+            memory_capacity = '512.0 MiB'
             [telemetry.logs.file]
             filter = 'INFO'
             dir = 'logs'

@@ -27,7 +27,7 @@ async fn test_version(testkit: Testkit) {
 #[test(harness)]
 async fn test_put_get(testkit: Testkit) {
     let (key, value) = ("key", "value");
-    testkit.client.put(key, value.as_bytes()).await.unwrap();
+    testkit.put(key, value.as_bytes()).await;
     let actual_value = testkit.client.get(key).await.unwrap().unwrap();
     assert_snapshot!(
         render_hex(actual_value),
@@ -38,7 +38,7 @@ async fn test_put_get(testkit: Testkit) {
     );
 
     let (key, value) = ("multiple/level/key", "value");
-    testkit.client.put(key, value.as_bytes()).await.unwrap();
+    testkit.put(key, value.as_bytes()).await;
     let actual_value = testkit.client.get(key).await.unwrap().unwrap();
     assert_snapshot!(
         render_hex(actual_value),
@@ -51,10 +51,11 @@ async fn test_put_get(testkit: Testkit) {
 
 #[test(harness)]
 async fn test_delete(testkit: Testkit) {
-    testkit.client.put("deleted/key", b"value").await.unwrap();
-    testkit.client.delete("deleted/key").await.unwrap();
+    testkit.put("deleted/key", b"value").await;
+    testkit.drain().await;
+    testkit.delete("deleted/key").await;
     assert_eq!(testkit.client.get("deleted/key").await.unwrap(), None);
-    testkit.client.delete("missing/key").await.unwrap();
+    testkit.delete("missing/key").await;
 }
 
 #[test(harness)]
@@ -83,11 +84,7 @@ async fn test_opaque_keys(testkit: Testkit) {
         "中文 / +",
     ];
     for (i, key) in keys.iter().enumerate() {
-        testkit
-            .client
-            .put(key, format!("value-{i}").as_bytes())
-            .await
-            .unwrap();
+        testkit.put(key, format!("value-{i}").as_bytes()).await;
     }
     for (i, key) in keys.iter().enumerate() {
         assert_eq!(

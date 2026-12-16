@@ -14,7 +14,6 @@
 
 use clap::Parser;
 use exn::Result;
-use parse_display::Display;
 use percas_version::version;
 
 mod config;
@@ -42,8 +41,14 @@ enum SubCommand {
     Start(start::CommandStart),
 }
 
-#[derive(Debug, Display)]
+#[derive(Debug)]
 struct Error(String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl std::error::Error for Error {}
 

@@ -39,13 +39,11 @@ mea = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
-parse-display = { workspace = true }
 percas-core = { workspace = true }
 percas-gossip = { workspace = true }
 percas-metrics = { workspace = true }
 percas-version = { workspace = true }
 poem = { workspace = true }
-scopeguard = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 url = { workspace = true }

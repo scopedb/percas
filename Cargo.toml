@@ -48,24 +48,17 @@ percas-version = { path = "crates/version" }
 anstyle = { version = "1.0.15" }
 arc-swap = { version = "1.9.5" }
 backon = { version = "1.7.0" }
-build-data = { version = "0.3.3" }
 bytesize = { version = "2.9.0", features = ["serde"] }
 cache2 = { version = "0.6.2" }
 clap = { version = "4.6.10", features = ["derive"] }
-const_format = { version = "0.2.37" }
-criterion = { version = "0.8.2", features = ["async_tokio"] }
-ctrlc = { version = "3.5.4", features = ["termination"] }
 exn = { version = "0.4.0" }
 fastimer = { version = "0.10.0" }
 fastrace = { version = "0.7.19" }
 fastrace-opentelemetry = { version = "0.19.0" }
 fastrace-reqwest = { version = "0.3.0" }
-foyer = { version = "0.22.6", features = ["nightly"] }
 futures-util = { version = "0.3.34" }
-gix-discover = { version = "0.58.0", features = ["sha1"] }
-googletest = { version = "0.14.4" }
 indent = { version = "0.1.1" }
-insta = { version = "1.49.0", features = ["json", "toml", "redactions"] }
+insta = { version = "1.49.0", features = ["json", "toml"] }
 jemallocator = { version = "0.5.4" }
 jiff = { version = "1.1.1", features = ["serde"] }
 local-ip-address = { version = "0.6.15" }
@@ -77,7 +70,6 @@ logforth = { version = "0.33.0", features = [
   "starter-log",
 ] }
 mea = { version = "0.6.7" }
-mixtrics = { version = "0.2.6", features = ["opentelemetry_0_33"] }
 mur3 = { version = "0.1.0" }
 # Keep OpenTelemetry aligned with logforth and fastrace-opentelemetry.
 opentelemetry = { version = "0.33.1", default-features = false, features = [
@@ -91,7 +83,6 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
   "metrics",
   "logs",
   "grpc-tonic",
-  "http-proto",
   "internal-logs",
 ] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
@@ -101,21 +92,18 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
   "rt-tokio",
   "internal-logs",
 ] }
-parse-display = { version = "0.11.0" }
 pin-project = { version = "1.2.0" }
 poem = { version = "3.1.12" }
 pretty-hex = { version = "0.5.2" }
-pretty_assertions = { version = "1.4.1" }
 rand = { version = "0.10.5" }
 regex = { version = "1.13.2" }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 schemars = { version = "1.2.3", features = ["url2"] }
-scopeguard = { version = "1.2.0" }
-sealed_test = { version = "1.1.0" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157" }
-shadow-rs = { version = "2.0.0", default-features = false }
-sysinfo = { version = "0.40.5" }
+sysinfo = { version = "0.40.5", default-features = false, features = [
+  "system",
+] }
 tempfile = { version = "3.27.0" }
 test-harness = { version = "0.3.1" }
 tokio = { version = "1.54.2" }

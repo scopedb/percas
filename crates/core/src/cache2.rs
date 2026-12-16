@@ -30,11 +30,6 @@ pub struct Cache2Engine {
 
 impl Cache2Engine {
     pub async fn try_new(rt: &Runtime, config: &StorageConfig) -> Result<Self, StorageError> {
-        if config.disk_throttle.is_some() {
-            return Err(StorageError::InvalidConfig(
-                "disk_throttle is only supported by the foyer engine".to_string(),
-            ));
-        }
         let cache_config = Self::configuration(config)?;
         let capacity = cache_config.storage().peak_disk_bytes();
         std::fs::create_dir_all(&config.data_dir).map_err(|err| {

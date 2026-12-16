@@ -19,13 +19,11 @@ use std::sync::Arc;
 use clap::ValueHint;
 use exn::Result;
 use exn::ResultExt;
-use mixtrics::registry::opentelemetry_0_33::OpenTelemetryMetricsRegistry;
 use percas_core::Config;
 use percas_core::Runtime;
 use percas_core::StorageEngine;
 use percas_core::make_runtime;
 use percas_core::num_cpus;
-use percas_metrics::GlobalMetrics;
 use percas_server::PercasContext;
 use percas_server::server::make_acceptor_and_advertise_url;
 use percas_server::telemetry;
@@ -115,15 +113,9 @@ async fn run_server(
         ))
     })?;
 
-    let engine = StorageEngine::try_new(
-        io_rt,
-        &config.storage,
-        Some(OpenTelemetryMetricsRegistry::new(
-            GlobalMetrics::get().meter.clone(),
-        )),
-    )
-    .await
-    .or_raise(make_error)?;
+    let engine = StorageEngine::try_new(io_rt, &config.storage)
+        .await
+        .or_raise(make_error)?;
     let ctx = Arc::new(
         PercasContext::new(engine).with_request_limits(server_config.request_limits.clone()),
     );
@@ -169,8 +161,24 @@ async fn run_server(
     .await
     .or_raise(|| Error("A fatal error has occurred in server process.".to_string()))?;
 
-    ctrlc::set_handler(move || shutdown_tx.shutdown())
-        .or_raise(|| Error("failed to setup ctrl-c signal handle".to_string()))?;
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .or_raise(|| Error("failed to listen for SIGTERM".to_string()))?;
+
+    server_rt.spawn(async move {
+        #[cfg(unix)]
+        let result = tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        };
+        #[cfg(not(unix))]
+        let result = tokio::signal::ctrl_c().await;
+
+        if let Err(err) = result {
+            log::error!("failed to listen for Ctrl+C: {err}");
+        }
+        shutdown_tx.shutdown();
+    });
 
     server
         .await_shutdown()

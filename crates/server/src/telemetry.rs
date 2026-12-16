@@ -29,6 +29,22 @@ use percas_core::Runtime;
 use percas_core::TelemetryConfig;
 use percas_core::TracesConfig;
 
+struct DropGuard<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> DropGuard<F> {
+    fn new(cleanup: F) -> Self {
+        Self(Some(cleanup))
+    }
+}
+
+impl<F: FnOnce()> Drop for DropGuard<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup();
+        }
+    }
+}
+
 pub fn init(
     rt: &Runtime,
     service_name: &'static str,
@@ -79,7 +95,7 @@ fn init_metrics(
 
         opentelemetry::global::set_meter_provider(provider.clone());
 
-        vec![Box::new(scopeguard::guard((), move |_| {
+        vec![Box::new(DropGuard::new(move || {
             provider
                 .shutdown()
                 .inspect_err(|err| log::error!("failed to shutdown metrics provider: {err:?}"))
@@ -119,7 +135,7 @@ fn init_traces(
     });
     fastrace::set_reporter(otlp_reporter, fastrace::collector::Config::default());
 
-    vec![Box::new(scopeguard::guard((), |_| {
+    vec![Box::new(DropGuard::new(|| {
         struct NoopReporter;
         impl fastrace::collector::Reporter for NoopReporter {
             fn report(&mut self, _batch: Vec<fastrace::prelude::SpanRecord>) {}
@@ -212,7 +228,7 @@ fn init_logs(
             .context(FastraceContext::new())
             .context(static_context);
         builder = builder.append(append::Filtered::new(appender).filter(filter));
-        drop_guards.push(Box::new(scopeguard::guard((), move |_| {
+        drop_guards.push(Box::new(DropGuard::new(move || {
             provider
                 .shutdown()
                 .inspect_err(|err| log::error!("failed to shutdown logs provider: {err:?}"))

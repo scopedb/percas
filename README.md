@@ -61,32 +61,20 @@ curl -L -X DELETE http://localhost:7654/my/lovely/key
 
 This work is licensed by [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
-## Storage engines
+## Storage engine
 
-Percas uses `cache2` by default. Select an engine in the configuration file:
+Percas uses `cache2` as its storage engine:
 
 ```toml
 [storage]
-engine = "cache2" # or "foyer"
 data_dir = ".percas/data"
 disk_capacity = "512 MiB"
 memory_capacity = "1 GiB"
 ```
 
-`PERCAS_CONFIG_STORAGE_ENGINE` also selects the engine. Existing configurations
-without `engine` now use cache2. Foyer remains available with `engine = "foyer"`.
-The engines use separate on-disk formats; switching engines does not migrate
-cached entries. Cache2 uses `cache2.data` in `data_dir`, leaving existing Foyer
-files untouched. Budget disk space for both formats if retaining both.
+Cache2 stores data in `cache2.data` inside `data_dir` using buffered POSIX I/O on its dedicated I/O runtime. `disk_capacity` bounds data regions and recovery metadata. The default layout needs five 32 MiB regions plus metadata. `memory_capacity` limits cache-managed memory. Automatic L1 sizing starts at the smaller of 256 MiB and half that budget, then shrinks to fit fixed buffers and metadata. Explicit L1 budgets are validated without silently shrinking. Process overhead, HTTP buffers, and the OS page cache are additional.
 
-Cache2 uses buffered POSIX I/O on its dedicated I/O runtime. `disk_capacity`
-bounds data regions and recovery metadata. The default layout needs five 32 MiB
-regions plus metadata. `memory_capacity` limits cache-managed memory. Automatic
-L1 sizing starts at the smaller of 256 MiB and half that budget, then shrinks to
-fit fixed buffers and metadata. Explicit L1 budgets are validated without silently
-shrinking. Process overhead, HTTP buffers, and the OS page cache are additional.
-
-Engine-specific tuning lives in separate configuration sections:
+Engine-specific tuning lives under `[storage.cache2]`:
 
 ```toml
 [storage.cache2]
@@ -95,13 +83,7 @@ append_shards = 4
 l1_capacity = "128 MiB" # omit for automatic sizing; zero disables L1
 ```
 
-At least `append_shards + 1` regions plus recovery metadata must fit the disk
-budget. Changing region size changes the persistent layout and may start cold.
-Foyer device limits belong under `[storage.foyer.disk_throttle]`. The legacy
-`storage.disk_throttle` alias remains supported for Foyer; setting both forms is
-an error. Selecting cache2 with the legacy throttle option remains an error.
-Settings in the inactive engine's dedicated section are retained for switching
-engines but do not apply to the active engine.
+At least `append_shards + 1` regions plus recovery metadata must fit the disk budget. Changing region size changes the persistent layout and may start cold.
 
 Writes acknowledge in-memory admission, not durable storage. Cache2 can return
 misses under resource pressure and may return stale values. Values larger than
@@ -159,11 +141,3 @@ uploads return 408. Reservations are released on completion or cancellation.
 The upload budget bounds admitted payload bytes, not total process RSS or
 response buffers. Environment overrides use the usual
 `PERCAS_CONFIG_SERVER_REQUEST_LIMITS_*` names.
-
-## Storage benchmarks
-
-`cargo bench -p percas-core --bench benchmark` measures both engines with L1
-and with disk-only reads, checks that hit benchmarks actually hit, and measures
-cache2 warm opens. `put_attempt` includes overload outcomes and prints accepted
-and overloaded counts separately; it is not successful-write throughput.
-For a short correctness smoke test, add `--profile dev -- --test`.

@@ -44,6 +44,7 @@ fn make_test_name<TestFn>() -> String {
 
 struct TestServerState {
     pub server_state: ServerState,
+    ctx: Arc<percas_server::PercasContext>,
     shutdown_tx: ShutdownSend,
     #[expect(dead_code)]
     drop_guards: Vec<Box<dyn Send + Sync + 'static>>,
@@ -75,13 +76,10 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
             request_limits: Default::default(),
         },
         storage: StorageConfig {
-            engine: Default::default(),
             cache2: None,
-            foyer: None,
             data_dir: temp_dir.path().to_path_buf().join("data"),
             disk_capacity: default_disk_capacity(),
             memory_capacity: bytesize::ByteSize::gib(1).into(),
-            disk_throttle: None,
         },
         telemetry: TelemetryConfig {
             logs: Default::default(),
@@ -92,10 +90,8 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
 
     let mut drop_guards = telemetry::init(rt, service_name, node_id, config.telemetry);
     let (shutdown_tx, shutdown_rx) = mea::shutdown::new_pair();
-    let server_state = rt.block_on(async move {
-        let engine = StorageEngine::try_new(rt, &config.storage, None)
-            .await
-            .unwrap();
+    let (server_state, ctx) = rt.block_on(async move {
+        let engine = StorageEngine::try_new(rt, &config.storage).await.unwrap();
         let ctx = Arc::new(percas_server::PercasContext::new(engine));
 
         let (data_acceptor, advertise_data_url) =
@@ -120,10 +116,10 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
         .await
         .unwrap();
 
-        percas_server::server::start_server(
+        let server_state = percas_server::server::start_server(
             rt,
             shutdown_rx,
-            ctx,
+            ctx.clone(),
             data_acceptor,
             advertise_data_url,
             advertise_ctrl_url,
@@ -131,12 +127,14 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
             gossip_futs,
         )
         .await
-        .unwrap()
+        .unwrap();
+        (server_state, ctx)
     });
 
     drop_guards.push(Box::new(temp_dir));
     Some(TestServerState {
         server_state,
+        ctx,
         shutdown_tx,
         drop_guards,
     })
@@ -144,6 +142,33 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
 
 pub struct Testkit {
     pub client: Client,
+    ctx: Arc<percas_server::PercasContext>,
+}
+
+impl Testkit {
+    pub async fn put(&self, key: &str, value: &[u8]) {
+        for attempt in 0..=8 {
+            match self.client.put(key, value).await {
+                Ok(_) => return,
+                Err(percas_client::Error::TooManyRequests) if attempt < 8 => self.drain().await,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    pub async fn delete(&self, key: &str) {
+        for attempt in 0..=8 {
+            match self.client.delete(key).await {
+                Ok(_) => return,
+                Err(percas_client::Error::TooManyRequests) if attempt < 8 => self.drain().await,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    pub async fn drain(&self) {
+        self.ctx.engine().drain().await.unwrap();
+    }
 }
 
 pub fn harness<T, Fut>(test: impl Send + FnOnce(Testkit) -> Fut) -> ExitCode
@@ -166,7 +191,12 @@ where
         .build()
         .unwrap();
 
-        let exit_code = test(Testkit { client }).await.report();
+        let exit_code = test(Testkit {
+            client,
+            ctx: state.ctx.clone(),
+        })
+        .await
+        .report();
 
         state.shutdown().await;
         exit_code
