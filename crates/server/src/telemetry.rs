@@ -13,15 +13,16 @@
 // limitations under the License.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use logforth::append;
 use logforth::append::file::FileBuilder;
-use logforth::diagnostic::FastraceDiagnostic;
-use logforth::diagnostic::StaticDiagnostic;
-use logforth::filter::RustLogFilter;
-use logforth::filter::rustlog::RustLogFilterBuilder;
+use logforth::context::ContextFields;
+use logforth::context::fastrace::FastraceContext;
+use logforth::filter::rustlog::RustLogFilter;
 use logforth::layout;
+use logforth::starter_log::LogStarterExt as _;
 use opentelemetry_otlp::WithExportConfig;
 use percas_core::MetricsConfig;
 use percas_core::Runtime;
@@ -134,30 +135,25 @@ fn init_logs(
     node_id: uuid::Uuid,
     config: &TelemetryConfig,
 ) -> Vec<Box<dyn Send + Sync + 'static>> {
-    let static_diagnostic = {
-        let mut static_diagnostic = StaticDiagnostic::default();
-        static_diagnostic.insert("node_id", node_id.to_string());
-        static_diagnostic
-    };
-
-    let drop_guards: Vec<Box<dyn Send + Sync + 'static>> = Vec::new();
-    let mut builder = logforth::starter_log::builder();
+    let static_context = Arc::new(ContextFields::new([("node_id", node_id.to_string())]));
+    let mut drop_guards: Vec<Box<dyn Send + Sync + 'static>> = Vec::new();
+    let mut builder = logforth::builder();
 
     // fastrace appender
     if let Some(TracesConfig {
         capture_log_filter, ..
     }) = &config.traces
     {
-        builder = builder.dispatch(|b| {
-            b.filter(make_rust_log_filter(capture_log_filter))
-                .append(append::FastraceEvent::default())
-        });
+        builder = builder.append(
+            append::Filtered::new(append::fastrace::FastraceEvent::new())
+                .filter(make_rust_log_filter(capture_log_filter)),
+        );
     }
 
     // file appender
     if let Some(file) = &config.logs.file {
         let mut b = FileBuilder::new(&file.dir, service_name)
-            .layout(layout::JsonLayout::default())
+            .layout(layout::json::JsonLayout::new())
             .rollover_hourly()
             .filename_suffix("log");
 
@@ -166,35 +162,33 @@ fn init_logs(
         }
 
         let append = b.build().expect("failed to init file appender");
-        builder = builder.dispatch(|b| {
-            b.filter(make_rust_log_filter(&file.filter))
-                .diagnostic(FastraceDiagnostic::default())
-                .diagnostic(static_diagnostic.clone())
-                .append(append)
-        });
+        let appender = append::WithContext::new(append)
+            .context(FastraceContext::new())
+            .context(static_context.clone());
+        builder = builder
+            .append(append::Filtered::new(appender).filter(make_rust_log_filter(&file.filter)));
     }
 
     // stderr appender
-    if let Ok(filter) = std::env::var("RUST_LOG") {
-        builder = builder.dispatch(|b| {
-            b.filter(make_rust_log_filter(&filter))
-                .diagnostic(FastraceDiagnostic::default())
-                .diagnostic(static_diagnostic.clone())
-                .append(append::Stderr::default().with_layout(layout::TextLayout::default()))
-        });
-    } else if let Some(stderr) = &config.logs.stderr {
-        builder = builder.dispatch(|b| {
-            b.filter(make_rust_log_filter(&stderr.filter))
-                .diagnostic(FastraceDiagnostic::default())
-                .diagnostic(static_diagnostic.clone())
-                .append(append::Stderr::default().with_layout(layout::TextLayout::default()))
-        });
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let stderr = config
+        .logs
+        .stderr
+        .as_ref()
+        .map(|stderr| stderr.filter.as_str());
+    if let Some(filter) = rust_log.as_deref().or(stderr) {
+        let layout = layout::text::TextLayout::new().color(layout::text::color::stderr());
+        let appender = append::WithContext::new(append::Stderr::new().layout(layout))
+            .context(FastraceContext::new())
+            .context(static_context.clone());
+        builder =
+            builder.append(append::Filtered::new(appender).filter(make_rust_log_filter(filter)));
     }
 
     // opentelemetry appender
     if let Some(opentelemetry) = &config.logs.opentelemetry {
         let filter = make_rust_log_filter(&opentelemetry.filter);
-        let appender = rt.block_on(async {
+        let provider = rt.block_on(async {
             let exporter = opentelemetry_otlp::LogExporter::builder()
                 .with_tonic()
                 .with_endpoint(&opentelemetry.otlp_endpoint)
@@ -202,26 +196,37 @@ fn init_logs(
                 .build()
                 .expect("failed to initialize opentelemetry logger");
 
-            append::opentelemetry::OpentelemetryLogBuilder::new(service_name, exporter)
-                .label("service.name", service_name)
+            let resource = opentelemetry_sdk::Resource::builder()
+                .with_attributes([opentelemetry::KeyValue::new("service.name", service_name)])
+                .build();
+            opentelemetry_sdk::logs::SdkLoggerProvider::builder()
+                .with_resource(resource)
+                .with_batch_exporter(exporter)
                 .build()
         });
-        builder = builder.dispatch(|b| {
-            b.filter(filter)
-                .diagnostic(FastraceDiagnostic::default())
-                .diagnostic(static_diagnostic.clone())
-                .append(appender)
-        });
+        let appender = append::opentelemetry::OpenTelemetryLog::new(
+            opentelemetry::InstrumentationScope::builder(service_name).build(),
+            provider.clone(),
+        );
+        let appender = append::WithContext::new(appender)
+            .context(FastraceContext::new())
+            .context(static_context);
+        builder = builder.append(append::Filtered::new(appender).filter(filter));
+        drop_guards.push(Box::new(scopeguard::guard((), move |_| {
+            provider
+                .shutdown()
+                .inspect_err(|err| log::error!("failed to shutdown logs provider: {err:?}"))
+                .ok();
+        })));
     }
 
-    // apply returns err if already set; ignored
-    let _ = builder.try_apply();
+    let _ = builder.try_install();
 
     drop_guards
 }
 
 fn make_rust_log_filter(filter: &str) -> RustLogFilter {
-    let builder = RustLogFilterBuilder::try_from_spec(filter)
-        .unwrap_or_else(|_| panic!("failed to parse filter: {filter}"));
-    builder.build()
+    filter
+        .parse()
+        .unwrap_or_else(|_| panic!("failed to parse filter: {filter}"))
 }

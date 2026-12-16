@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use mixtrics::registry::opentelemetry_0_32::OpenTelemetryMetricsRegistry;
+use mixtrics::registry::opentelemetry_0_33::OpenTelemetryMetricsRegistry;
 
 use crate::Cache2Engine;
 use crate::FoyerEngine;

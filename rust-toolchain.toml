@@ -13,5 +13,5 @@
 # limitations under the License.
 
 [toolchain]
-channel = "nightly-2026-08-28"
+channel = "nightly-2026-11-15"
 components = ["cargo", "rustfmt", "clippy", "rust-analyzer"]

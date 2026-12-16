@@ -239,6 +239,7 @@ pub struct MetricsConfig {
 pub struct OpentelemetryMetricsConfig {
     pub otlp_endpoint: String,
     #[serde(default = "default_metrics_push_interval")]
+    #[cfg_attr(test, schemars(with = "String"))]
     pub push_interval: jiff::SignedDuration,
 }
 

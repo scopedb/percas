@@ -24,7 +24,6 @@ version.workspace = true
 
 [dependencies]
 bytesize = { workspace = true }
-insta = { workspace = true }
 mea = { workspace = true }
 percas-client = { workspace = true }
 percas-core = { workspace = true }
@@ -32,8 +31,11 @@ percas-server = { workspace = true }
 pretty-hex = { workspace = true }
 regex = { workspace = true }
 tempfile = { workspace = true }
-test-harness = { workspace = true }
 uuid = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+test-harness = { workspace = true }
 
 [lints]
 workspace = true
