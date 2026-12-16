@@ -15,8 +15,6 @@
 use serde::Deserialize;
 use serde::Serialize;
 
-shadow_rs::shadow!(build);
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildInfo {
     pub branch: &'static str,
@@ -31,31 +29,44 @@ pub struct BuildInfo {
 }
 
 pub const fn build_info() -> BuildInfo {
+    let commit = env!("PERCAS_GIT_COMMIT_HASH");
+    let commit_short = if commit.len() >= 8 {
+        let (s, _) = commit.split_at(8);
+        s
+    } else {
+        commit
+    };
+
     BuildInfo {
-        branch: build::BRANCH,
-        commit: build::COMMIT_HASH,
-        commit_short: build::SHORT_COMMIT,
-        clean: build::GIT_CLEAN,
-        source_time: env!("SOURCE_TIMESTAMP"),
-        build_time: env!("BUILD_TIMESTAMP"),
-        rustc: build::RUST_VERSION,
-        target: build::BUILD_TARGET,
-        version: build::PKG_VERSION,
+        branch: env!("PERCAS_GIT_BRANCH"),
+        commit,
+        commit_short,
+        clean: env!("PERCAS_GIT_CLEAN").eq_ignore_ascii_case("true"),
+        source_time: env!("PERCAS_SOURCE_TIMESTAMP"),
+        build_time: env!("PERCAS_BUILD_TIMESTAMP"),
+        rustc: env!("PERCAS_RUSTC_VERSION"),
+        target: env!("PERCAS_BUILD_TARGET"),
+        version: env!("CARGO_PKG_VERSION"),
     }
 }
 
 pub const fn version() -> &'static str {
-    const BUILD_INFO: BuildInfo = build_info();
-
-    const_format::formatcp!(
-        "\nversion: {}\nbranch: {}\ncommit: {}\nclean: {}\nsource_time: {}\nbuild_time: {}\nrustc: {}\ntarget: {}",
-        BUILD_INFO.version,
-        BUILD_INFO.branch,
-        BUILD_INFO.commit,
-        BUILD_INFO.clean,
-        BUILD_INFO.source_time,
-        BUILD_INFO.build_time,
-        BUILD_INFO.rustc,
-        BUILD_INFO.target,
+    concat!(
+        "\nversion: ",
+        env!("CARGO_PKG_VERSION"),
+        "\nbranch: ",
+        env!("PERCAS_GIT_BRANCH"),
+        "\ncommit: ",
+        env!("PERCAS_GIT_COMMIT_HASH"),
+        "\nclean: ",
+        env!("PERCAS_GIT_CLEAN"),
+        "\nsource_time: ",
+        env!("PERCAS_SOURCE_TIMESTAMP"),
+        "\nbuild_time: ",
+        env!("PERCAS_BUILD_TIMESTAMP"),
+        "\nrustc: ",
+        env!("PERCAS_RUSTC_VERSION"),
+        "\ntarget: ",
+        env!("PERCAS_BUILD_TARGET"),
     )
 }

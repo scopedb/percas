@@ -33,6 +33,13 @@ pub struct LoadConfigResult {
 }
 
 pub fn load_config(config_file: PathBuf) -> Result<LoadConfigResult, Error> {
+    load_config_with_env(config_file, std::env::vars())
+}
+
+fn load_config_with_env(
+    config_file: PathBuf,
+    env: impl IntoIterator<Item = (String, String)>,
+) -> Result<LoadConfigResult, Error> {
     // Layer 0: the config file
     let content = std::fs::read_to_string(&config_file).or_raise(|| {
         Error(format!(
@@ -44,7 +51,8 @@ pub fn load_config(config_file: PathBuf) -> Result<LoadConfigResult, Error> {
         .or_raise(|| Error("failed to parse config content".to_string()))?;
 
     // Layer 1: environment variables
-    let env = std::env::vars()
+    let env = env
+        .into_iter()
         .filter(|(k, _)| k.starts_with("PERCAS_CONFIG_"))
         .collect::<std::collections::HashMap<_, _>>();
 
@@ -127,18 +135,16 @@ mod tests {
     use percas_core::ServerConfig;
     use percas_core::default_data_dir;
     use percas_core::default_dir;
-    use sealed_test::prelude::rusty_fork_test;
-    use sealed_test::prelude::sealed_test;
-    use sealed_test::prelude::tempfile;
 
     use super::*;
 
     #[test]
     fn test_default_config() {
         let workspace = env!("CARGO_WORKSPACE_DIR");
-        let mut dev_config = load_config(PathBuf::from(format!(
-            "{workspace}/dev/standalone/config.toml"
-        )))
+        let mut dev_config = load_config_with_env(
+            PathBuf::from(format!("{workspace}/dev/standalone/config.toml")),
+            [],
+        )
         .unwrap()
         .config;
 
@@ -155,12 +161,13 @@ mod tests {
         assert_eq!(dev_config, Config::default());
     }
 
-    #[sealed_test(env = [("PERCAS_FOO_BAR", "baz")])]
+    #[test]
     fn test_percas_prefix_no_conflict() {
         let workspace = env!("CARGO_WORKSPACE_DIR");
-        let mut dev_config = load_config(PathBuf::from(format!(
-            "{workspace}/dev/standalone/config.toml"
-        )))
+        let mut dev_config = load_config_with_env(
+            PathBuf::from(format!("{workspace}/dev/standalone/config.toml")),
+            [("PERCAS_FOO_BAR".to_string(), "baz".to_string())],
+        )
         .unwrap()
         .config;
 
@@ -177,14 +184,16 @@ mod tests {
         assert_eq!(dev_config, Config::default());
     }
 
-    #[sealed_test(env = [
-        ("PERCAS_CONFIG_TELEMETRY_LOGS_OPENTELEMETRY_OTLP_ENDPOINT", "http://192.168.1.14:4317"),
-    ])]
+    #[test]
     fn test_override_otlp_endpoint() {
         let workspace = env!("CARGO_WORKSPACE_DIR");
-        let dev_config = load_config(PathBuf::from(format!(
-            "{workspace}/dev/standalone/config.toml"
-        )))
+        let dev_config = load_config_with_env(
+            PathBuf::from(format!("{workspace}/dev/standalone/config.toml")),
+            [(
+                "PERCAS_CONFIG_TELEMETRY_LOGS_OPENTELEMETRY_OTLP_ENDPOINT".to_string(),
+                "http://192.168.1.14:4317".to_string(),
+            )],
+        )
         .unwrap()
         .config;
         assert_eq!(

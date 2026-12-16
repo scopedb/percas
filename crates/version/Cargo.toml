@@ -25,14 +25,10 @@ repository.workspace = true
 version.workspace = true
 
 [dependencies]
-const_format = { workspace = true }
 serde = { workspace = true }
-shadow-rs = { workspace = true }
 
 [build-dependencies]
-build-data = { workspace = true }
-gix-discover = { workspace = true }
-shadow-rs = { workspace = true, features = ["build"] }
+jiff = { workspace = true }
 
 [lints]
 workspace = true

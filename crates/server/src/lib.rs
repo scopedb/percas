@@ -29,13 +29,24 @@ impl PercasContext {
             request_limits: Default::default(),
         }
     }
+
+    pub fn engine(&self) -> &percas_core::StorageEngine {
+        &self.engine
+    }
+
     pub fn with_request_limits(mut self, limits: percas_core::RequestLimits) -> Self {
         self.request_limits = limits;
         self
     }
 }
 
-#[derive(Debug, parse_display::Display)]
+#[derive(Debug)]
 pub struct ServerError(String);
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl std::error::Error for ServerError {}

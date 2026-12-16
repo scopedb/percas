@@ -52,6 +52,7 @@ async fn test_put_get(testkit: Testkit) {
 #[test(harness)]
 async fn test_delete(testkit: Testkit) {
     testkit.client.put("deleted/key", b"value").await.unwrap();
+    testkit.drain().await;
     testkit.client.delete("deleted/key").await.unwrap();
     assert_eq!(testkit.client.get("deleted/key").await.unwrap(), None);
     testkit.client.delete("missing/key").await.unwrap();

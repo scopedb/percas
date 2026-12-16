@@ -309,11 +309,11 @@ fn run_custom_format(fix: bool) {
                 content.replace_range(start..end, &format_text);
                 fs::write(&file, content).unwrap();
             } else {
-                pretty_assertions::assert_eq!(
+                assert_eq!(
                     text,
                     &format_text,
                     "diff in {}:{}:{}",
-                    &file,
+                    file,
                     line_number + 1,
                     col_number + 1
                 );
