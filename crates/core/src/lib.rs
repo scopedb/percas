@@ -47,7 +47,7 @@ pub fn available_memory() -> ByteSize {
     static MEMORY: std::sync::OnceLock<ByteSize> = std::sync::OnceLock::new();
 
     *MEMORY.get_or_init(|| {
-        let mut sys = sysinfo::System::new();
+        let mut sys = sysinfo::System::new().expect("system information must be supported");
         sys.refresh_memory();
         let mem = sys
             .cgroup_limits()
