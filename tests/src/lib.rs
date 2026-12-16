@@ -146,6 +146,26 @@ pub struct Testkit {
 }
 
 impl Testkit {
+    pub async fn put(&self, key: &str, value: &[u8]) {
+        for attempt in 0..=8 {
+            match self.client.put(key, value).await {
+                Ok(_) => return,
+                Err(percas_client::Error::TooManyRequests) if attempt < 8 => self.drain().await,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    pub async fn delete(&self, key: &str) {
+        for attempt in 0..=8 {
+            match self.client.delete(key).await {
+                Ok(_) => return,
+                Err(percas_client::Error::TooManyRequests) if attempt < 8 => self.drain().await,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
     pub async fn drain(&self) {
         self.ctx.engine().drain().await.unwrap();
     }
