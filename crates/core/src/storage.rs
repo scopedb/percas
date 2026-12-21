@@ -76,7 +76,7 @@ mod tests {
         StorageConfig {
             cache2: None,
             data_dir: dir.to_path_buf(),
-            disk_capacity: ByteSize::mib(256).into(),
+            disk_capacity: Some(ByteSize::mib(256).into()),
             memory_capacity: ByteSize::gib(1).into(),
         }
     }
@@ -101,7 +101,7 @@ mod tests {
             );
             engine.delete(b"key").unwrap();
             assert_eq!(engine.get(b"key").await.unwrap(), None);
-            assert!(engine.capacity() <= config.disk_capacity.as_u64());
+            assert!(engine.capacity() <= config.disk_budget());
             engine.statistics().unwrap();
             engine.close().await.unwrap();
         });
@@ -146,9 +146,9 @@ mod tests {
         rt.block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let mut config = config(dir.path());
-            config.disk_capacity = ByteSize::mib(1).into();
+            config.disk_capacity = Some(ByteSize::mib(1).into());
             assert!(StorageEngine::try_new(&rt, &config).await.is_err());
-            config.disk_capacity = ByteSize::mib(256).into();
+            config.disk_capacity = Some(ByteSize::mib(256).into());
             config.memory_capacity = ByteSize::mib(1).into();
             assert!(StorageEngine::try_new(&rt, &config).await.is_err());
             config.memory_capacity = ByteSize::gib(1).into();

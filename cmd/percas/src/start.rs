@@ -62,7 +62,7 @@ impl CommandStart {
         }
         log::info!("Percas is starting with loaded config: {config:#?}");
 
-        let io_runtime = make_io_runtime();
+        let io_runtime = make_io_runtime(config.storage.io_threads());
         let server_runtime = make_server_runtime();
         let gossip_runtime = make_gossip_runtime();
         server_runtime.block_on(run_server(
@@ -75,10 +75,10 @@ impl CommandStart {
     }
 }
 
-fn make_io_runtime() -> Runtime {
+fn make_io_runtime(workers: usize) -> Runtime {
     percas_core::Builder::new("storage_io_runtime", "storage_io_thread")
-        .worker_threads(4)
-        .max_blocking_threads(num_cpus().get() * 2)
+        .worker_threads(workers)
+        .max_blocking_threads(workers * 2)
         .build()
         .unwrap()
 }

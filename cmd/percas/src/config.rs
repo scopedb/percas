@@ -132,56 +132,57 @@ fn load_config_with_env(
 mod tests {
     use std::path::PathBuf;
 
-    use percas_core::ServerConfig;
     use percas_core::default_data_dir;
     use percas_core::default_dir;
 
     use super::*;
 
-    #[test]
-    fn test_default_config() {
+    fn standalone(env: impl IntoIterator<Item = (String, String)>) -> Config {
         let workspace = env!("CARGO_WORKSPACE_DIR");
-        let mut dev_config = load_config_with_env(
+        load_config_with_env(
             PathBuf::from(format!("{workspace}/dev/standalone/config.toml")),
-            [],
+            env,
         )
         .unwrap()
-        .config;
+        .config
+    }
 
-        dev_config.storage.data_dir = default_data_dir();
-
-        let ServerConfig {
-            dir,
-            advertise_data_addr,
-            ..
-        } = &mut dev_config.server;
-        *dir = default_dir();
-        *advertise_data_addr = None;
-
-        assert_eq!(dev_config, Config::default());
+    #[test]
+    fn test_default_config() {
+        let mut config = standalone([]);
+        assert_eq!(config.storage.disk_budget(), 512 << 20);
+        let expected = Config::default();
+        config.storage.data_dir = default_data_dir();
+        config.storage.disk_capacity = None;
+        config.server.dir = default_dir();
+        config.server.advertise_data_addr = None;
+        assert_eq!(config, expected);
     }
 
     #[test]
     fn test_percas_prefix_no_conflict() {
-        let workspace = env!("CARGO_WORKSPACE_DIR");
-        let mut dev_config = load_config_with_env(
-            PathBuf::from(format!("{workspace}/dev/standalone/config.toml")),
-            [("PERCAS_FOO_BAR".to_string(), "baz".to_string())],
-        )
-        .unwrap()
-        .config;
+        assert_eq!(
+            standalone([("PERCAS_FOO_BAR".into(), "baz".into())]),
+            standalone([])
+        );
+    }
 
-        dev_config.storage.data_dir = default_data_dir();
-
-        let ServerConfig {
-            dir,
-            advertise_data_addr,
-            ..
-        } = &mut dev_config.server;
-        *dir = default_dir();
-        *advertise_data_addr = None;
-
-        assert_eq!(dev_config, Config::default());
+    #[test]
+    fn environment_overrides_storage_and_http_defaults() {
+        let config = standalone([
+            ("PERCAS_CONFIG_STORAGE_DISK_CAPACITY".into(), "2 GiB".into()),
+            (
+                "PERCAS_CONFIG_STORAGE_MEMORY_CAPACITY".into(),
+                "768 MiB".into(),
+            ),
+            (
+                "PERCAS_CONFIG_SERVER_REQUEST_LIMITS_MAX_CONCURRENT_REQUESTS".into(),
+                "19".into(),
+            ),
+        ]);
+        assert_eq!(config.storage.disk_budget(), 2 << 30);
+        assert_eq!(config.storage.memory_capacity.as_u64(), 768 << 20);
+        assert_eq!(config.server.request_limits.max_concurrent_requests, 19);
     }
 
     #[test]

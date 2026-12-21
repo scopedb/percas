@@ -23,10 +23,11 @@ use url::Url;
 
 use crate::available_memory;
 use crate::newtype::ByteSize;
+use crate::resources::HOST;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[serde(from = "ConfigInput")]
 pub struct Config {
     pub server: ServerConfig,
     pub storage: StorageConfig,
@@ -57,16 +58,65 @@ pub struct ServerConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StorageInput")]
 pub struct StorageConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache2: Option<Cache2Options>,
-    #[serde(default = "default_data_dir")]
     pub data_dir: PathBuf,
-    #[serde(default = "default_disk_capacity")]
-    pub disk_capacity: ByteSize,
-    #[serde(default = "default_memory_capacity")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_capacity: Option<ByteSize>,
     pub memory_capacity: ByteSize,
+}
+
+// Resolve dependent defaults only after both sections and all environment
+// overrides are known. In particular, zero is an explicit value, not "auto".
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct ConfigInput {
+    server: ServerConfig,
+    storage: StorageInput,
+    telemetry: TelemetryConfig,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct StorageInput {
+    cache2: Option<Cache2Options>,
+    #[serde(default = "default_data_dir")]
+    data_dir: PathBuf,
+    disk_capacity: Option<ByteSize>,
+    memory_capacity: Option<ByteSize>,
+}
+
+impl StorageInput {
+    fn resolve(self, limits: &RequestLimits) -> StorageConfig {
+        StorageConfig {
+            disk_capacity: self.disk_capacity,
+            memory_capacity: self
+                .memory_capacity
+                .unwrap_or_else(|| HOST.managed_memory(limits.max_inflight_body_bytes).into()),
+            cache2: self.cache2,
+            data_dir: self.data_dir,
+        }
+    }
+}
+
+impl From<StorageInput> for StorageConfig {
+    fn from(input: StorageInput) -> Self {
+        input.resolve(&RequestLimits::default())
+    }
+}
+
+impl From<ConfigInput> for Config {
+    fn from(input: ConfigInput) -> Self {
+        Self {
+            storage: input.storage.resolve(&input.server.request_limits),
+            server: input.server,
+            telemetry: input.telemetry,
+        }
+    }
 }
 
 /// HTTP resource budgets, independent of the cache-managed memory budget.
@@ -85,7 +135,7 @@ impl Default for RequestLimits {
         Self {
             max_body_bytes: 16 * 1024 * 1024,
             max_inflight_body_bytes: 64 * 1024 * 1024,
-            max_concurrent_requests: 64,
+            max_concurrent_requests: HOST.requests(),
             body_timeout_ms: 10_000,
         }
     }
@@ -109,10 +159,6 @@ fn default_listen_data_addr() -> SocketAddr {
 
 fn default_listen_ctrl_addr() -> SocketAddr {
     SocketAddr::from(([0, 0, 0, 0], 7655))
-}
-
-pub fn default_disk_capacity() -> ByteSize {
-    bytesize::ByteSize::mib(512).into()
 }
 
 pub fn default_memory_capacity() -> ByteSize {
@@ -238,7 +284,7 @@ impl Default for Config {
             storage: StorageConfig {
                 cache2: None,
                 data_dir: default_data_dir(),
-                disk_capacity: default_disk_capacity(),
+                disk_capacity: None,
                 memory_capacity: default_memory_capacity(),
             },
             telemetry: TelemetryConfig {
@@ -546,9 +592,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dependent_defaults_respect_uploaded_bytes_and_explicit_capacities() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut input = serde_json::json!({
+            "server": { "request_limits": {
+                "max_inflight_body_bytes": 134217728,
+                "max_concurrent_requests": 7
+            }},
+            "storage": { "data_dir": tmp.path().join("not/yet/created") },
+            "telemetry": {}
+        });
+        let config: Config = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(config.server.request_limits.max_concurrent_requests, 7);
+        assert_eq!(
+            config.storage.memory_capacity.as_u64(),
+            HOST.managed_memory(128 << 20).as_u64()
+        );
+        assert!(!config.storage.data_dir.exists());
+        assert!(config.storage.disk_capacity.is_none());
+        assert!(config.storage.disk_budget() > 0);
+        input["storage"]["disk_capacity"] = 0.into();
+        input["storage"]["memory_capacity"] = "3 GiB".into();
+        let explicit: Config = serde_json::from_value(input).unwrap();
+        assert_eq!(explicit.storage.disk_budget(), 0);
+        assert_eq!(explicit.storage.memory_capacity.as_u64(), 3 << 30);
+    }
+
+    #[test]
     fn default_config() {
         let mut config = Config::default();
         assert_eq!(config.storage.memory_capacity, default_memory_capacity());
+        config.server.request_limits.max_concurrent_requests = 64;
         config.storage.memory_capacity = bytesize::ByteSize::mib(512).into();
         insta::assert_toml_snapshot!(
             config,
@@ -566,7 +640,6 @@ mod tests {
 
             [storage]
             data_dir = '/var/lib/percas/data'
-            disk_capacity = '512.0 MiB'
             memory_capacity = '512.0 MiB'
             [telemetry.logs.file]
             filter = 'INFO'
