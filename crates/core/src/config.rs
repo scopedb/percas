@@ -24,7 +24,6 @@ use url::Url;
 use crate::available_memory;
 use crate::newtype::ByteSize;
 use crate::resources::HOST;
-use crate::resources::disk_capacity;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -64,7 +63,8 @@ pub struct StorageConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache2: Option<Cache2Options>,
     pub data_dir: PathBuf,
-    pub disk_capacity: ByteSize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_capacity: Option<ByteSize>,
     pub memory_capacity: ByteSize,
 }
 
@@ -93,9 +93,7 @@ struct StorageInput {
 impl StorageInput {
     fn resolve(self, limits: &RequestLimits) -> StorageConfig {
         StorageConfig {
-            disk_capacity: self
-                .disk_capacity
-                .unwrap_or_else(|| disk_capacity(&self.data_dir).into()),
+            disk_capacity: self.disk_capacity,
             memory_capacity: self
                 .memory_capacity
                 .unwrap_or_else(|| HOST.managed_memory(limits.max_inflight_body_bytes).into()),
@@ -161,10 +159,6 @@ fn default_listen_data_addr() -> SocketAddr {
 
 fn default_listen_ctrl_addr() -> SocketAddr {
     SocketAddr::from(([0, 0, 0, 0], 7655))
-}
-
-pub fn default_disk_capacity() -> ByteSize {
-    disk_capacity(&default_data_dir()).into()
 }
 
 pub fn default_memory_capacity() -> ByteSize {
@@ -290,7 +284,7 @@ impl Default for Config {
             storage: StorageConfig {
                 cache2: None,
                 data_dir: default_data_dir(),
-                disk_capacity: default_disk_capacity(),
+                disk_capacity: None,
                 memory_capacity: default_memory_capacity(),
             },
             telemetry: TelemetryConfig {
@@ -615,11 +609,12 @@ mod tests {
             HOST.managed_memory(128 << 20).as_u64()
         );
         assert!(!config.storage.data_dir.exists());
-        assert!(config.storage.disk_capacity.as_u64() > 0);
+        assert!(config.storage.disk_capacity.is_none());
+        assert!(config.storage.disk_budget() > 0);
         input["storage"]["disk_capacity"] = 0.into();
         input["storage"]["memory_capacity"] = "3 GiB".into();
         let explicit: Config = serde_json::from_value(input).unwrap();
-        assert_eq!(explicit.storage.disk_capacity.as_u64(), 0);
+        assert_eq!(explicit.storage.disk_budget(), 0);
         assert_eq!(explicit.storage.memory_capacity.as_u64(), 3 << 30);
     }
 
@@ -628,7 +623,6 @@ mod tests {
         let mut config = Config::default();
         assert_eq!(config.storage.memory_capacity, default_memory_capacity());
         config.server.request_limits.max_concurrent_requests = 64;
-        config.storage.disk_capacity = bytesize::ByteSize::mib(512).into();
         config.storage.memory_capacity = bytesize::ByteSize::mib(512).into();
         insta::assert_toml_snapshot!(
             config,
@@ -646,7 +640,6 @@ mod tests {
 
             [storage]
             data_dir = '/var/lib/percas/data'
-            disk_capacity = '512.0 MiB'
             memory_capacity = '512.0 MiB'
             [telemetry.logs.file]
             filter = 'INFO'

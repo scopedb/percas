@@ -101,9 +101,12 @@ l1_capacity = "128 MiB" # omit for automatic sizing; zero disables L1
 ```
 
 At least `append_shards + 1` regions plus recovery metadata must fit the disk
-budget. Automatic regions target 1/128 of the disk budget, rounded down to a
-4 KiB boundary and bounded to 4–32 MiB. Each encoded entry must fit a single
-region. Pin a larger region for large values. Changes to available space can
+budget. Automatic regions target the smaller of 1/128 of the disk budget and
+1/16 of managed memory, rounded down to a 4 KiB boundary and bounded to
+4–32 MiB. With no explicit disk capacity, Percas reduces the region count
+as needed to fit region metadata and buffers, reserving at least 1/8 of
+managed memory for automatic L1 or honoring the explicit L1 size.
+Each encoded entry must fit a single region. Pin a larger region for large values. Changes to available space can
 change the automatic layout and cause a cold start. Set explicit budgets to
 keep the layout stable. Percas validates explicit L1 sizes without shrinking them.
 

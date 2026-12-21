@@ -77,7 +77,7 @@ fn start_test_server(test_name: &str, rt: &Runtime) -> Option<TestServerState> {
         storage: StorageConfig {
             cache2: None,
             data_dir: temp_dir.path().to_path_buf().join("data"),
-            disk_capacity: bytesize::ByteSize::mib(512).into(),
+            disk_capacity: Some(bytesize::ByteSize::mib(512).into()),
             memory_capacity: bytesize::ByteSize::gib(1).into(),
         },
         telemetry: TelemetryConfig {

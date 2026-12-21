@@ -27,6 +27,13 @@ use crate::StorageStatistics;
 const MIB: u64 = 1 << 20;
 
 impl StorageConfig {
+    pub fn disk_budget(&self) -> u64 {
+        self.disk_capacity.as_ref().map_or_else(
+            || crate::resources::disk_capacity(&self.data_dir).as_u64(),
+            |size| size.as_u64(),
+        )
+    }
+
     /// Share the same worker bound between the runtime and the POSIX pools.
     pub fn io_threads(&self) -> usize {
         self.workers(crate::num_cpus().get())
@@ -45,7 +52,7 @@ pub struct Cache2Engine {
 
 impl Cache2Engine {
     pub async fn try_new(rt: &Runtime, config: &StorageConfig) -> Result<Self, StorageError> {
-        let cache_config = Self::configuration(config, config.io_threads())?;
+        let cache_config = Self::configuration(config)?;
         let capacity = cache_config.storage().peak_disk_bytes();
         let runtime = cache_config.runtime();
         log::info!(
@@ -74,13 +81,21 @@ impl Cache2Engine {
         Ok(Self { inner, capacity })
     }
 
-    fn configuration(config: &StorageConfig, workers: usize) -> Result<CacheConfig, StorageError> {
+    fn configuration(config: &StorageConfig) -> Result<CacheConfig, StorageError> {
+        Self::fit(config, config.io_threads(), config.disk_budget())
+    }
+
+    fn fit(
+        config: &StorageConfig,
+        workers: usize,
+        budget: u64,
+    ) -> Result<CacheConfig, StorageError> {
         let options = config.cache2.clone().unwrap_or_default();
-        let budget = config.disk_capacity.as_u64();
         let memory = config.memory_capacity.as_u64();
-        // Aim for 128 regions on small disks, aligned to cache2's 4 KiB blocks.
+        // A single writer, reclaimer and reader already need four regions
+        // of RAM. Limit the automatic size on small hosts as well as small disks.
         let region_size = options.region_size.map_or_else(
-            || (budget / 128).clamp(4 * MIB, 32 * MIB) / 4096 * 4096,
+            || (budget / 128).min(memory / 16).clamp(4 * MIB, 32 * MIB) / 4096 * 4096,
             |size| size.as_u64(),
         );
         if region_size == 0 {
@@ -125,6 +140,18 @@ impl Cache2Engine {
         };
         // Reject malformed geometry before searching for the largest layout.
         layout(minimum_capacity)?;
+        let limit = runtime.managed_memory_limit_bytes;
+        // The engine minimum includes one foreground read. Reserve space for
+        // additional readers and a useful L1 while sizing an automatic disk.
+        let extra_reads = (workers - 1) * region_size as usize;
+        let target = if let Some(capacity) = &options.l1_capacity {
+            runtime.l1_capacity_bytes = usize::try_from(capacity.as_u64())
+                .map_err(|err| StorageError::InvalidConfig(err.to_string()))?;
+            limit
+        } else {
+            runtime.l1_capacity_bytes = limit / 8;
+            limit - extra_reads.min(limit / 8)
+        };
         let mut low = minimum_regions;
         let mut high = budget / region_size;
         let mut storage = None;
@@ -133,6 +160,9 @@ impl Cache2Engine {
             // Oversized candidates may exceed the packed region count.
             if let Ok(candidate) = layout(regions * region_size)
                 && candidate.peak_disk_bytes() <= budget
+                && (config.disk_capacity.is_some()
+                    || CacheConfig::new(candidate.clone(), runtime.clone())
+                        .is_ok_and(|cache| cache.minimum_memory_bytes() <= target))
             {
                 storage = Some(candidate);
                 low = regions + 1;
@@ -142,22 +172,14 @@ impl Cache2Engine {
         }
         let storage = storage.ok_or_else(|| {
             StorageError::InvalidConfig(
-                "cache2 disk budget must fit append_shards + 1 regions and recovery metadata"
+                "cache2 disk and memory budgets must fit append_shards + 1 regions and recovery metadata"
                     .to_string(),
             )
         })?;
-        if let Some(capacity) = options.l1_capacity {
-            runtime.l1_capacity_bytes = usize::try_from(capacity.as_u64())
-                .map_err(|err| StorageError::InvalidConfig(err.to_string()))?;
+        if options.l1_capacity.is_some() {
             return Ok(CacheConfig::new(storage, runtime)?);
         }
-        // Fit L1 around fixed engine allocations instead of assuming that half
-        // the managed budget is always enough for buffers and index metadata.
-        // The minimum includes just one foreground read. Keep up to 1/8
-        // of the budget available for additional concurrent reads.
-        let extra_reads = (workers - 1) * region_size as usize;
-        let limit = runtime.managed_memory_limit_bytes;
-        let target = limit - extra_reads.min(limit / 8);
+        // Fit L1 around fixed engine allocations and the extra read allowance.
         let mut high = target;
         runtime.l1_capacity_bytes = 0;
         let mut best = CacheConfig::new(storage.clone(), runtime.clone())?;
@@ -227,21 +249,48 @@ mod tests {
     use crate::resources::Resources;
 
     #[test]
+    fn automatic_disk_leaves_room_for_l1_on_small_hosts() {
+        for (ram, disk) in [(512 * MIB, 64 << 40), (256 * MIB, 3 << 40)] {
+            let host = Resources {
+                cpus: 1,
+                memory: ram,
+            };
+            let mut config = StorageConfig {
+                data_dir: Default::default(),
+                cache2: None,
+                memory_capacity: host.managed_memory(64 << 20).into(),
+                disk_capacity: None,
+            };
+            let cache = Cache2Engine::fit(&config, 1, disk).unwrap();
+            let limit = config.memory_capacity.as_u64();
+            assert!(cache.storage().region_size_bytes() <= limit / 16);
+            assert!(cache.storage().peak_disk_bytes() <= disk);
+            assert!(cache.minimum_memory_bytes() as u64 <= limit);
+            assert!(cache.runtime().l1_capacity_bytes as u64 >= limit / 8);
+            assert!(cache.storage().capacity_bytes() > 1 << 40);
+            if ram == 512 * MIB {
+                config.disk_capacity = Some(ByteSize::b(disk).into());
+                assert!(Cache2Engine::configuration(&config).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn cache_layout_scales_from_one_cpu_to_a_large_host() {
-        for (cpus, ram, disk, workers) in [
-            (1, 512 * MIB, 512 * MIB, 1),
-            (1, 512 * MIB, 3 << 40, 1),
-            (64, 128 << 30, 3 << 40, 32),
+        for (cpus, ram, disk, workers, region_mib) in [
+            (1, 512 * MIB, 512 * MIB, 1, 4),
+            (1, 512 * MIB, 3 << 40, 1, 26),
+            (64, 128 << 30, 3 << 40, 32, 32),
         ] {
             let host = Resources { cpus, memory: ram };
             let config = StorageConfig {
                 data_dir: Default::default(),
                 cache2: None,
                 memory_capacity: host.managed_memory(64 << 20).into(),
-                disk_capacity: ByteSize::b(disk).into(),
+                disk_capacity: None,
             };
             assert_eq!(config.workers(host.cpus), workers);
-            let cache = Cache2Engine::configuration(&config, config.workers(host.cpus)).unwrap();
+            let cache = Cache2Engine::fit(&config, config.workers(host.cpus), disk).unwrap();
             let runtime = cache.runtime();
             let storage = cache.storage();
             let IoEngineOptions::Posix(io) = runtime.io_engine else {
@@ -254,10 +303,7 @@ mod tests {
             assert_eq!(runtime.l1_shards, workers * 4);
             assert!(storage.peak_disk_bytes() <= disk);
             assert!(storage.capacity_bytes() > disk / 2);
-            assert_eq!(
-                storage.region_size_bytes(),
-                if disk < 4 << 30 { 4 * MIB } else { 32 * MIB }
-            );
+            assert_eq!(storage.region_size_bytes(), region_mib * MIB);
             assert!(cache.minimum_memory_bytes() <= config.memory_capacity.as_u64() as usize);
             assert!(runtime.l1_capacity_bytes > 0);
             if cpus == 64 {
@@ -270,8 +316,8 @@ mod tests {
     fn auto_l1_fits_fixed_allocations_and_explicit_options_are_validated() {
         let mut config = crate::Config::default().storage;
         config.memory_capacity = ByteSize::mib(512).into();
-        config.disk_capacity = ByteSize::mib(512).into();
-        let automatic = Cache2Engine::configuration(&config, config.io_threads()).unwrap();
+        config.disk_capacity = Some(ByteSize::mib(512).into());
+        let automatic = Cache2Engine::configuration(&config).unwrap();
         assert!(automatic.minimum_memory_bytes() <= config.memory_capacity.as_u64() as usize);
         assert!(automatic.runtime().l1_capacity_bytes > 0);
         config.cache2 = Some(Cache2Options {
@@ -279,7 +325,7 @@ mod tests {
             append_shards: Some(2.try_into().unwrap()),
             l1_capacity: Some(ByteSize::mib(32).into()),
         });
-        let explicit = Cache2Engine::configuration(&config, config.io_threads()).unwrap();
+        let explicit = Cache2Engine::configuration(&config).unwrap();
         assert_eq!(
             explicit.storage().region_size_bytes(),
             ByteSize::mib(8).as_u64()
@@ -290,12 +336,12 @@ mod tests {
             ByteSize::mib(32).as_u64() as usize
         );
         config.cache2.as_mut().unwrap().l1_capacity = Some(ByteSize::b(0).into());
-        let disabled = Cache2Engine::configuration(&config, config.io_threads()).unwrap();
+        let disabled = Cache2Engine::configuration(&config).unwrap();
         assert_eq!(disabled.runtime().l1_capacity_bytes, 0);
         config.cache2.as_mut().unwrap().region_size = Some(ByteSize::b(0).into());
-        assert!(Cache2Engine::configuration(&config, config.io_threads()).is_err());
+        assert!(Cache2Engine::configuration(&config).is_err());
         config.cache2.as_mut().unwrap().region_size = Some(ByteSize::mib(8).into());
         config.cache2.as_mut().unwrap().l1_capacity = Some(ByteSize::gib(2).into());
-        assert!(Cache2Engine::configuration(&config, config.io_threads()).is_err());
+        assert!(Cache2Engine::configuration(&config).is_err());
     }
 }

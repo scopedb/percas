@@ -150,10 +150,10 @@ mod tests {
     #[test]
     fn test_default_config() {
         let mut config = standalone([]);
-        assert_eq!(config.storage.disk_capacity.as_u64(), 512 << 20);
+        assert_eq!(config.storage.disk_budget(), 512 << 20);
         let expected = Config::default();
         config.storage.data_dir = default_data_dir();
-        config.storage.disk_capacity = expected.storage.disk_capacity.clone();
+        config.storage.disk_capacity = None;
         config.server.dir = default_dir();
         config.server.advertise_data_addr = None;
         assert_eq!(config, expected);
@@ -180,7 +180,7 @@ mod tests {
                 "19".into(),
             ),
         ]);
-        assert_eq!(config.storage.disk_capacity.as_u64(), 2 << 30);
+        assert_eq!(config.storage.disk_budget(), 2 << 30);
         assert_eq!(config.storage.memory_capacity.as_u64(), 768 << 20);
         assert_eq!(config.server.request_limits.max_concurrent_requests, 19);
     }
