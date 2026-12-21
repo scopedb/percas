@@ -72,7 +72,24 @@ disk_capacity = "512 MiB"
 memory_capacity = "1 GiB"
 ```
 
-Cache2 stores data in `cache2.data` inside `data_dir` using buffered POSIX I/O on its dedicated I/O runtime. `disk_capacity` bounds data regions and recovery metadata. The default layout needs five 32 MiB regions plus metadata. `memory_capacity` limits cache-managed memory. Automatic L1 sizing starts at the smaller of 256 MiB and half that budget, then shrinks to fit fixed buffers and metadata. Explicit L1 budgets are validated without silently shrinking. Process overhead, HTTP buffers, and the OS page cache are additional.
+Cache2 stores data in `cache2.data` inside `data_dir` using buffered POSIX I/O.
+The values above are explicit overrides. Omit them to size the cache at startup.
+
+- `disk_capacity` covers data regions and recovery metadata. The default is the
+  smaller of 75% of available space and 80% of total space on the filesystem
+  containing `data_dir`. Percas probes the nearest existing parent and falls
+  back to 512 MiB if the filesystem cannot be queried.
+- `memory_capacity` bounds cache-managed memory. Percas uses physical RAM
+  subject to the tightest Linux cgroup v1 or v2 ancestor limit. It reserves
+  the larger of 1/8 of that memory and 1/16 plus `max_inflight_body_bytes`
+  for uploads and process overhead. This budget does not bound process RSS.
+- Automatic L1 sizing fits the largest capacity after accounting for the L2
+  index, buffers, workers, and additional concurrent reads. The index assumes
+  16 KiB per entry up to one entry per 256 bytes of managed memory.
+- The storage runtime and POSIX readers scale with available CPUs, limited to
+  one worker per 128 MiB of managed memory (minimum one, maximum 32). Write
+  and reclaim concurrency also depend on append shards. Linux CPU quotas
+  and process affinity constrain the CPU count.
 
 Engine-specific tuning lives under `[storage.cache2]`:
 
@@ -83,7 +100,12 @@ append_shards = 4
 l1_capacity = "128 MiB" # omit for automatic sizing; zero disables L1
 ```
 
-At least `append_shards + 1` regions plus recovery metadata must fit the disk budget. Changing region size changes the persistent layout and may start cold.
+At least `append_shards + 1` regions plus recovery metadata must fit the disk
+budget. Automatic regions target 1/128 of the disk budget, rounded down to a
+4 KiB boundary and bounded to 4–32 MiB. Each encoded entry must fit a single
+region. Pin a larger region for large values. Changes to available space can
+change the automatic layout and cause a cold start. Set explicit budgets to
+keep the layout stable. Percas validates explicit L1 sizes without shrinking them.
 
 Writes acknowledge in-memory admission, not durable storage. Cache2 can return
 misses under resource pressure and may return stale values. Values larger than
@@ -133,6 +155,8 @@ max_concurrent_requests = 64
 body_timeout_ms = 10000
 ```
 
+If omitted, `max_concurrent_requests` defaults to eight per effective CPU,
+limited to one per 32 MiB of memory and 512 in total (minimum one).
 Local data handlers share these budgets across both API routes. PUT reserves its
 declared body size before reading; uploads without Content-Length reserve the
 maximum body size. The read also enforces that bound. Requests beyond the
